@@ -197,7 +197,7 @@ Set `model` to `console-fireworks-ai/auto` and pass the console key in the step
 afterwards.
 
 ```yaml
-      - uses: MesilimLLC/pr-refactoring-agent@<commit-sha>
+      - uses: codescene-oss/pr-refactoring-agent@v1.1.9
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
