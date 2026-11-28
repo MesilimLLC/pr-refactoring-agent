@@ -190,6 +190,24 @@ jobs:
 - **Tokens can expire.** OAuth `access` tokens are short-lived; the `refresh` token is used to obtain new ones. If the agent stops authenticating, re-run `opencode auth login` locally and update the `OPENCODE_AUTH_JSON` secret.
 - **Tread carefully with the PAT + `Copilot-Integration-Id` header workaround.** A commonly shared alternative injects a Personal Access Token and sets the `Copilot-Integration-Id: copilot-developer-cli` header. It can work, but GitHub has stated this is **not supported for third-party tools and that it could get accounts flagged for abuse** — so weigh that risk before relying on it. Background and GitHub's official response are tracked in [anomalyco/opencode#12258](https://github.com/anomalyco/opencode/issues/12258).
 
+## Using Fireworks through the OpenCode Console
+
+Set `model` to `console-fireworks-ai/auto` and pass the console key in the step
+`env`. The action writes the provider definition for the run and removes it
+afterwards.
+
+```yaml
+      - uses: codescene-oss/pr-refactoring-agent@v1.1.9
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          model: console-fireworks-ai/auto
+          # pr_number, command and codescene_token as usual
+```
+
+Set `OPENCODE_CONSOLE_BASE_URL` in the same `env` to use a different console
+connection.
+
 ## Available Skills
 
 The agent includes two pre-built refactoring skills:
