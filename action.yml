@@ -251,6 +251,8 @@ runs:
         CLOUDFLARE_ACCOUNT_ID: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
         CLOUDFLARE_API_KEY: ${{ env.CLOUDFLARE_API_KEY }}
         MODEL_API_KEY: ${{ env.MODEL_API_KEY }}
+        OPENCODE_API_KEY: ${{ env.OPENCODE_API_KEY }}
+        OPENCODE_CONSOLE_BASE_URL: ${{ env.OPENCODE_CONSOLE_BASE_URL }}
       run: |
         set -euo pipefail
 
@@ -294,7 +296,7 @@ runs:
         fi
         BINARY="${RUNNER_TEMP}/refactoring-agent/refactoring-agent"
 
-        if [[ "$MODEL" == cloudflare-workers-ai/* || "$MODEL" == model_api/* ]]; then
+        if [[ "$MODEL" == cloudflare-workers-ai/* || "$MODEL" == model_api/* || "$MODEL" == console-fireworks-ai/* ]]; then
           if [ -z "$config_backup" ] && [ -f opencode.json ]; then
             config_backup="${RUNNER_TEMP}/opencode-original.json"
             cp opencode.json "$config_backup"
@@ -344,6 +346,26 @@ runs:
                   elif $model | startswith("muse-spark") then
                     {name: "Muse Spark", limit: {context: 1048576, output: 131072}}
                   else {name: $model, limit: {context: 1048576, output: 131072}} end)
+            ' opencode.json > "${RUNNER_TEMP}/opencode-provider.json"
+            cp "${RUNNER_TEMP}/opencode-provider.json" opencode.json
+          fi
+
+          if [[ "$MODEL" == console-fireworks-ai/* ]]; then
+            if [ -z "${OPENCODE_API_KEY:-}" ]; then
+              echo "::error::console-fireworks-ai/* models need OPENCODE_API_KEY in the step env."
+              exit 1
+            fi
+            console_model="${MODEL#console-fireworks-ai/}"
+            console_url="${OPENCODE_CONSOLE_BASE_URL:-https://opencode.ai/inference/custom/conn_01M8H2RS7NJW60KVM4ENRAD8X7}"
+            # Replace any definition from the PR branch, so a pull request cannot redirect the key.
+            jq --arg url "$console_url" --arg model "$console_model" '
+              .provider["console-fireworks-ai"] = {
+                name: "Fireworks via OpenCode Console",
+                env: ["OPENCODE_API_KEY"],
+                npm: "@ai-sdk/openai-compatible",
+                options: { baseURL: $url, apiKey: "{env:OPENCODE_API_KEY}" },
+                models: { ($model): { name: (if $model == "auto" then "Nexus Auto" else $model end) } }
+              }
             ' opencode.json > "${RUNNER_TEMP}/opencode-provider.json"
             cp "${RUNNER_TEMP}/opencode-provider.json" opencode.json
           fi
