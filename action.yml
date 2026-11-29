@@ -281,12 +281,15 @@ runs:
         guarded_tracked="${RUNNER_TEMP}/guarded-tracked-files"
         exclude_backup="${RUNNER_TEMP}/info-exclude-original"
         exclude_path=""
+        swapped=false
         restore_config() {
           [ -n "$exclude_path" ] || return 0
           for path in "${guarded[@]}"; do
-            rm -rf -- "$path"
             if [ -e "$originals/$path" ] || [ -L "$originals/$path" ]; then
+              rm -rf -- "$path"
               mv -- "$originals/$path" "$path"
+            elif [ "$swapped" = true ]; then
+              rm -rf -- "$path"
             fi
           done
           if [ -s "$guarded_tracked" ]; then
@@ -325,6 +328,7 @@ runs:
             mv -- "$path" "$originals/$path"
           fi
         done
+        swapped=true
 
         if [ -n "${PR_NUMBER:-}" ]; then
           # Blobs are written one by one so that no .gitattributes rule applies. Links

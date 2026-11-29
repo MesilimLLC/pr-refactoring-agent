@@ -213,7 +213,8 @@ connection.
 For every model, a pull request run ignores the pull request's `opencode.json`,
 `opencode.jsonc`, `.opencode/`, `bunfig.toml`, `.npmrc` and `.env*` files. The
 base branch's copies are used instead, without symbolic links and with local MCP
-servers disabled. Changes the agent makes to these paths are discarded.
+servers disabled. OpenCode config files must be plain JSON: one with comments is
+not used. Changes the agent makes to these paths are discarded.
 
 This stops a pull request's configuration from redirecting a model key. It does
 not make it safe to run the agent on untrusted code: the agent still reads the
