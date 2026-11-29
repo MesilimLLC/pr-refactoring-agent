@@ -208,6 +208,17 @@ afterwards.
 Set `OPENCODE_CONSOLE_BASE_URL` in the same `env` to use a different console
 connection.
 
+## Pull request configuration
+
+For every model, a pull request run ignores the pull request's `opencode.json`,
+`opencode.jsonc`, `.opencode/`, `bunfig.toml`, `.npmrc` and `.env*` files. The
+base branch's copies are used instead, without symbolic links and with local MCP
+servers disabled. Changes the agent makes to these paths are discarded.
+
+This stops a pull request's configuration from redirecting a model key. It does
+not make it safe to run the agent on untrusted code: the agent still reads the
+pull request's files and can run commands.
+
 ## Available Skills
 
 The agent includes two pre-built refactoring skills:

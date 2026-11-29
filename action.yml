@@ -247,6 +247,7 @@ runs:
         COMMAND: ${{ inputs.command }}
         PR_NUMBER: ${{ inputs.pr_number }}
         MODEL: ${{ inputs.model }}
+        BASE_REF: ${{ steps.pr.outputs.base_ref }}
         CS_AGENT_CONFIG: ${{ steps.agent_config.outputs.json }}
         CLOUDFLARE_ACCOUNT_ID: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
         CLOUDFLARE_API_KEY: ${{ env.CLOUDFLARE_API_KEY }}
@@ -272,43 +273,89 @@ runs:
         export XDG_CONFIG_HOME="${agent_home}/.config"
         export XDG_STATE_HOME="${agent_home}/.local/state"
 
-        config_backup=""
-        created_config=false
-        exclude_backup=""
+        # A pull request must not choose where a model key is sent or what OpenCode
+        # loads. These paths are swapped for the base repository's copies during the
+        # run, and are hidden from git so the agent does not commit the swap or a key.
+        guarded=(opencode.json opencode.jsonc .opencode bunfig.toml .npmrc .env .env.local .env.development .env.production .env.test)
+        originals="${RUNNER_TEMP}/guarded-originals"
+        guarded_tracked="${RUNNER_TEMP}/guarded-tracked-files"
+        exclude_backup="${RUNNER_TEMP}/info-exclude-original"
+        exclude_path=""
         restore_config() {
-          if [ "$created_config" = true ]; then
-            rm -f opencode.json
-            if [ -n "$exclude_backup" ] && [ -f "$exclude_backup" ]; then
-              cp "$exclude_backup" "$exclude_path"
+          [ -n "$exclude_path" ] || return 0
+          for path in "${guarded[@]}"; do
+            rm -rf -- "$path"
+            if [ -e "$originals/$path" ] || [ -L "$originals/$path" ]; then
+              mv -- "$originals/$path" "$path"
             fi
+          done
+          if [ -s "$guarded_tracked" ]; then
+            git update-index --no-skip-worktree -z --stdin < "$guarded_tracked"
           fi
-          if [ -n "$config_backup" ] && [ -f "$config_backup" ]; then
-            cp "$config_backup" opencode.json
-            git update-index --no-skip-worktree -- opencode.json
-          fi
+          cp "$exclude_backup" "$exclude_path"
         }
         trap restore_config EXIT
+
+        if [ -n "${PR_NUMBER:-}" ]; then
+          # origin is the head repository, which a fork controls.
+          git fetch -q --no-tags "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/heads/${BASE_REF}"
+          base_commit=$(git rev-parse FETCH_HEAD)
+        fi
+
+        rm -rf -- "$originals"
+        mkdir -p "$originals"
+        git ls-files -z -- "${guarded[@]}" > "$guarded_tracked"
+        exclude_file="$(git rev-parse --git-path info/exclude)"
+        mkdir -p "$(dirname "$exclude_file")"
+        touch "$exclude_file"
+        cp "$exclude_file" "$exclude_backup"
+        exclude_path="$exclude_file"
+        { printf '\n'; printf '/%s\n' "${guarded[@]}"; } >> "$exclude_path"
+        if [ -s "$guarded_tracked" ]; then
+          git update-index --skip-worktree -z --stdin < "$guarded_tracked"
+        fi
+        for path in "${guarded[@]}"; do
+          if [ -e "$path" ] || [ -L "$path" ]; then
+            mv -- "$path" "$originals/$path"
+          fi
+        done
+
+        if [ -n "${PR_NUMBER:-}" ]; then
+          base_paths=()
+          for path in "${guarded[@]}"; do
+            if [ -n "$(git ls-tree --name-only "$base_commit" -- "$path")" ]; then
+              base_paths+=("$path")
+            fi
+          done
+          if [ "${#base_paths[@]}" -gt 0 ]; then
+            git archive "$base_commit" -- "${base_paths[@]}" | tar -xf -
+            # A link could lead back to a file the pull request controls.
+            find "${base_paths[@]}" -type l -delete
+          fi
+          # A local MCP server starts with the agent and can run files from the checkout.
+          for config in opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; do
+            [ -f "$config" ] || continue
+            if jq 'if (.mcp | type) == "object" then
+                     .mcp |= with_entries(if (.value | type) == "object" and .value.type == "local" then .value.enabled = false else . end)
+                   else . end' "$config" > "${RUNNER_TEMP}/opencode-local-mcp.json" 2>/dev/null; then
+              cp "${RUNNER_TEMP}/opencode-local-mcp.json" "$config"
+            else
+              echo "::warning::${config} is not plain JSON, so it is not used for this run."
+              rm -f -- "$config"
+            fi
+          done
+        else
+          cp -R "$originals/." .
+        fi
+
         if [ -f opencode.json ] && jq -e '.mcp.servers | type == "object"' opencode.json >/dev/null 2>&1; then
-          config_backup="${RUNNER_TEMP}/opencode-original.json"
-          cp opencode.json "$config_backup"
-          git update-index --skip-worktree -- opencode.json
-          jq '.mcp = .mcp.servers | .mcp |= with_entries(.value.enabled = false)' "$config_backup" > opencode.json
+          jq '.mcp = .mcp.servers | .mcp |= with_entries(.value.enabled = false)' opencode.json > "${RUNNER_TEMP}/opencode-mcp.json"
+          cp "${RUNNER_TEMP}/opencode-mcp.json" opencode.json
         fi
         BINARY="${RUNNER_TEMP}/refactoring-agent/refactoring-agent"
 
         if [[ "$MODEL" == cloudflare-workers-ai/* || "$MODEL" == model_api/* || "$MODEL" == console-fireworks-ai/* ]]; then
-          if [ -z "$config_backup" ] && [ -f opencode.json ]; then
-            config_backup="${RUNNER_TEMP}/opencode-original.json"
-            cp opencode.json "$config_backup"
-            git update-index --skip-worktree -- opencode.json
-          elif [ ! -f opencode.json ]; then
-            exclude_path="$(git rev-parse --git-path info/exclude)"
-            mkdir -p "$(dirname "$exclude_path")"
-            touch "$exclude_path"
-            exclude_backup="${RUNNER_TEMP}/opencode-exclude-original"
-            cp "$exclude_path" "$exclude_backup"
-            printf '\n/opencode.json\n' >> "$exclude_path"
-            created_config=true
+          if [ ! -f opencode.json ]; then
             printf '{}\n' > opencode.json
           fi
 
@@ -358,7 +405,6 @@ runs:
             console_model="${MODEL#console-fireworks-ai/}"
             console_url="${OPENCODE_CONSOLE_BASE_URL:-https://opencode.ai/inference/custom/conn_01M8H2RS7NJW60KVM4ENRAD8X7}"
             console_key="$(printf '%s' "$OPENCODE_API_KEY" | tr -d '\r\n')"
-            # Replace any definition from the PR branch, so a pull request cannot redirect the key.
             # Write the key itself: an {env:...} reference reaches the provider empty under the agent binary.
             jq --arg url "$console_url" --arg model "$console_model" --arg key "$console_key" '
               .provider["console-fireworks-ai"] = {
