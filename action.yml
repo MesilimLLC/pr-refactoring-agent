@@ -292,6 +292,22 @@ runs:
               rm -rf -- "$path"
             fi
           done
+          # Remove new root env files, but leave originals restored above untouched.
+          if [ "$swapped" = true ]; then
+            for path in .env*; do
+              [ -e "$path" ] || [ -L "$path" ] || continue
+              already_guarded=false
+              for guarded_path in "${guarded[@]}"; do
+                if [ "$path" = "$guarded_path" ]; then
+                  already_guarded=true
+                  break
+                fi
+              done
+              if [ "$already_guarded" = false ]; then
+                rm -rf -- "$path"
+              fi
+            done
+          fi
           if [ -s "$guarded_tracked" ]; then
             git update-index --no-skip-worktree -z --stdin < "$guarded_tracked"
           fi
@@ -315,7 +331,14 @@ runs:
 
         rm -rf -- "$originals"
         mkdir -p "$originals"
-        git --literal-pathspecs ls-files -z -- "${guarded[@]}" > "$guarded_tracked"
+        # Record only skip-worktree flags that this run needs to add.
+        git --literal-pathspecs ls-files -v -z -- "${guarded[@]}" |
+          while IFS= read -r -d '' entry; do
+            case "${entry:0:1}" in
+              S|s) continue ;;
+            esac
+            printf '%s\0' "${entry:2}"
+          done > "$guarded_tracked"
         exclude_file="$(git rev-parse --git-path info/exclude)"
         mkdir -p "$(dirname "$exclude_file")"
         touch "$exclude_file"
