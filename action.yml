@@ -295,7 +295,9 @@ runs:
           if [ -s "$guarded_tracked" ]; then
             git update-index --no-skip-worktree -z --stdin < "$guarded_tracked"
           fi
-          cp "$exclude_backup" "$exclude_path"
+          if [ -f "$exclude_backup" ]; then
+            cp "$exclude_backup" "$exclude_path"
+          fi
         }
         trap restore_config EXIT
 
