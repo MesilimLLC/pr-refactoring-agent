@@ -276,7 +276,7 @@ runs:
         # A pull request must not choose where a model key is sent or what OpenCode
         # loads. These paths are swapped for the base repository's copies during the
         # run, and are hidden from git so the agent does not commit the swap or a key.
-        guarded=(opencode.json opencode.jsonc .opencode bunfig.toml .npmrc .env .env.local .env.development .env.production .env.test)
+        guarded=(opencode.json opencode.jsonc .opencode bunfig.toml .npmrc)
         originals="${RUNNER_TEMP}/guarded-originals"
         guarded_tracked="${RUNNER_TEMP}/guarded-tracked-files"
         exclude_backup="${RUNNER_TEMP}/info-exclude-original"
@@ -302,15 +302,21 @@ runs:
           base_commit=$(git rev-parse FETCH_HEAD)
         fi
 
+        env_names="$({ ls -1A; if [ -n "${PR_NUMBER:-}" ]; then git ls-tree --name-only "$base_commit"; fi; } | grep '^\.env' | sort -u || true)"
+        exclude_names=("${guarded[@]}" '.env*')
+        while IFS= read -r name; do
+          if [ -n "$name" ]; then guarded+=("$name"); fi
+        done <<< "$env_names"
+
         rm -rf -- "$originals"
         mkdir -p "$originals"
-        git ls-files -z -- "${guarded[@]}" > "$guarded_tracked"
+        git --literal-pathspecs ls-files -z -- "${guarded[@]}" > "$guarded_tracked"
         exclude_file="$(git rev-parse --git-path info/exclude)"
         mkdir -p "$(dirname "$exclude_file")"
         touch "$exclude_file"
         cp "$exclude_file" "$exclude_backup"
         exclude_path="$exclude_file"
-        { printf '\n'; printf '/%s\n' "${guarded[@]}"; } >> "$exclude_path"
+        { printf '\n'; printf '/%s\n' "${exclude_names[@]}"; } >> "$exclude_path"
         if [ -s "$guarded_tracked" ]; then
           git update-index --skip-worktree -z --stdin < "$guarded_tracked"
         fi
@@ -321,17 +327,19 @@ runs:
         done
 
         if [ -n "${PR_NUMBER:-}" ]; then
-          base_paths=()
-          for path in "${guarded[@]}"; do
-            if [ -n "$(git ls-tree --name-only "$base_commit" -- "$path")" ]; then
-              base_paths+=("$path")
-            fi
-          done
-          if [ "${#base_paths[@]}" -gt 0 ]; then
-            git archive "$base_commit" -- "${base_paths[@]}" | tar -xf -
-            # A link could lead back to a file the pull request controls.
-            find "${base_paths[@]}" -type l -delete
-          fi
+          # Blobs are written one by one so that no .gitattributes rule applies. Links
+          # are skipped because they could lead back to a file the pull request controls.
+          git --literal-pathspecs ls-tree -r -z "$base_commit" -- "${guarded[@]}" |
+            while IFS=$'\t' read -r -d '' entry path; do
+              read -r mode _ object <<< "$entry"
+              case "$mode" in
+                100*)
+                  mkdir -p -- "$(dirname -- "$path")"
+                  git cat-file blob "$object" > "$path"
+                  if [ "$mode" = 100755 ]; then chmod +x -- "$path"; fi
+                  ;;
+              esac
+            done
           # A local MCP server starts with the agent and can run files from the checkout.
           for config in opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; do
             [ -f "$config" ] || continue
