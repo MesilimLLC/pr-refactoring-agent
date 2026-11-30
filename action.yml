@@ -55,10 +55,16 @@ runs:
       if: inputs.pr_number != ''
       id: pr
       uses: actions/github-script@v8
+      env:
+        PR_NUMBER: ${{ inputs.pr_number }}
       with:
         github-token: ${{ inputs.github_token }}
         script: |
-          const prNumber = parseInt('${{ inputs.pr_number }}');
+          // Later steps use the raw input, so it must be exactly the number looked up here.
+          if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) {
+            throw new Error('pr_number must be a positive integer.');
+          }
+          const prNumber = Number(process.env.PR_NUMBER);
           const { data: pr } = await github.rest.pulls.get({
             owner: context.repo.owner,
             repo: context.repo.repo,
@@ -83,10 +89,13 @@ runs:
     - name: Configure git
       if: inputs.pr_number != ''
       shell: bash
+      env:
+        HEAD_REF: ${{ steps.pr.outputs.head_ref }}
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git checkout ${{ steps.pr.outputs.head_ref }}
+        # A pull request chooses its branch name, so it must reach the shell only as data.
+        git checkout "$HEAD_REF" --
         echo "Current branch: $(git branch --show-current)"
         echo "Current commit: $(git rev-parse HEAD)"
 
