@@ -240,14 +240,27 @@ runs:
               }
             } else {} end)')
 
-        # Mask the config value in logs (it contains tokens)
-        echo "::add-mask::${CONFIG}"
+        # The runner reads workflow commands one line at a time, so each secret is
+        # masked separately with its line breaks escaped. The keys inside the auth
+        # JSON differ from the text the runner was given, so they need their own masks.
+        jq -r '
+          [ .codescene_access_token,
+            .ci.github.token?,
+            .provider[],
+            (.provider.opencode_auth_json // empty | fromjson?
+              | paths(strings) as $path
+              | select($path[-1] != "type")
+              | getpath($path)) ]
+          | .[]
+          | select(type == "string" and length >= 4)
+          | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")
+          | "::add-mask::" + .
+        ' <<< "$CONFIG"
 
-        # Use a delimiter to safely pass multi-line JSON
-        EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
-        echo "json<<${EOF}" >> "$GITHUB_OUTPUT"
-        echo "$CONFIG" >> "$GITHUB_OUTPUT"
-        echo "${EOF}" >> "$GITHUB_OUTPUT"
+        # A file keeps the config out of the env block that the log shows for a step.
+        config_file=$(mktemp "${RUNNER_TEMP}/agent-config.XXXXXX")
+        printf '%s' "$CONFIG" > "$config_file"
+        echo "path=${config_file}" >> "$GITHUB_OUTPUT"
 
     - name: Run refactoring agent
       id: refactor
@@ -257,7 +270,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr_number }}
         MODEL: ${{ inputs.model }}
         BASE_REF: ${{ steps.pr.outputs.base_ref }}
-        CS_AGENT_CONFIG: ${{ steps.agent_config.outputs.json }}
+        CS_AGENT_CONFIG_FILE: ${{ steps.agent_config.outputs.path }}
         CLOUDFLARE_ACCOUNT_ID: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
         CLOUDFLARE_API_KEY: ${{ env.CLOUDFLARE_API_KEY }}
         MODEL_API_KEY: ${{ env.MODEL_API_KEY }}
@@ -265,6 +278,11 @@ runs:
         OPENCODE_CONSOLE_BASE_URL: ${{ env.OPENCODE_CONSOLE_BASE_URL }}
       run: |
         set -euo pipefail
+
+        CS_AGENT_CONFIG="$(cat -- "$CS_AGENT_CONFIG_FILE")"
+        export CS_AGENT_CONFIG
+        rm -f -- "$CS_AGENT_CONFIG_FILE"
+        unset CS_AGENT_CONFIG_FILE
 
         # Isolate OpenCode and agent runtime state to avoid database schema
         # collisions with other OpenCode versions on persistent self-hosted runners.
@@ -451,6 +469,7 @@ runs:
             console_model="${MODEL#console-fireworks-ai/}"
             console_url="${OPENCODE_CONSOLE_BASE_URL:-https://opencode.ai/inference/custom/conn_01M8H2RS7NJW60KVM4ENRAD8X7}"
             console_key="$(printf '%s' "$OPENCODE_API_KEY" | tr -d '\r\n')"
+            printf '::add-mask::%s\n' "${console_key//\%/%25}"
             # Write the key itself: an {env:...} reference reaches the provider empty under the agent binary.
             jq --arg url "$console_url" --arg model "$console_model" --arg key "$console_key" '
               .provider["console-fireworks-ai"] = {
