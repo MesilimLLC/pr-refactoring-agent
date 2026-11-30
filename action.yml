@@ -60,7 +60,11 @@ runs:
       with:
         github-token: ${{ inputs.github_token }}
         script: |
-          const prNumber = parseInt(process.env.PR_NUMBER, 10);
+          // Later steps use the raw input, so it must be exactly the number looked up here.
+          if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) {
+            throw new Error('pr_number must be a positive integer.');
+          }
+          const prNumber = Number(process.env.PR_NUMBER);
           const { data: pr } = await github.rest.pulls.get({
             owner: context.repo.owner,
             repo: context.repo.repo,
