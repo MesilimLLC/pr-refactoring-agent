@@ -263,6 +263,24 @@ class AgentConfigTest(unittest.TestCase):
         self.assert_hidden(masker, log, ["dummy-not-json-0008"])
         self.assertEqual(received["config"]["provider"]["opencode_auth_json"], "dummy-not-json-0008")
 
+    def test_config_file_is_removed_when_reading_it_fails(self):
+        config_file = self.tmp / "agent-config.unread"
+        config_file.write_text("{}", "utf-8")
+        failing_cat = self.tmp / "cat"
+        failing_cat.write_text("#!/usr/bin/env bash\nexit 1\n", newline="\n")
+        failing_cat.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", RUN["run"]],
+            cwd=self.tmp,
+            env={
+                "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}",
+                "CS_AGENT_CONFIG_FILE": str(config_file),
+            },
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(config_file.exists(), "config file left behind")
+
     def test_console_key_derived_from_step_env(self):
         masker, log, received = self.run_steps(
             self.inputs(""),

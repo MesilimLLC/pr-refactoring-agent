@@ -279,6 +279,7 @@ runs:
       run: |
         set -euo pipefail
 
+        trap 'rm -f -- "${CS_AGENT_CONFIG_FILE:-}"' EXIT
         CS_AGENT_CONFIG="$(cat -- "$CS_AGENT_CONFIG_FILE")"
         export CS_AGENT_CONFIG
         rm -f -- "$CS_AGENT_CONFIG_FILE"
